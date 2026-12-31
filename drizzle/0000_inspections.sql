@@ -1,0 +1,1 @@
+CREATE TABLE inspections (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, order_no TEXT NOT NULL, part_no TEXT NOT NULL, project TEXT NOT NULL, inspector TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL);

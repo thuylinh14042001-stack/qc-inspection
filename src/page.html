@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>压铆检验工作台 | QC Clinching</title><style>/* STYLE */</style></head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+ <div class="brand"><div class="brandmark">QC</div><div><strong>品质工作台</strong><small>QUALITY CONTROL</small></div></div>
+ <div class="navlabel">成品工序 / CÔNG ĐOẠN THÀNH PHẨM</div>
+ <nav><button data-view="inspect" class="nav active"><span>▣</span><div>压铆检验<small>Kiểm tra ép tán</small></div><i>01</i></button><button data-view="drawings" class="nav"><span>▤</span><div>图纸库<small>Thư viện bản vẽ</small></div></button><button data-view="history" class="nav"><span>≡</span><div>检验记录<small>Lịch sử kiểm tra</small></div></button></nav>
+ <div class="sidebottom"><div class="statusdot"></div><div>内部检验系统<small>Hệ thống kiểm tra nội bộ</small></div></div>
+</aside>
+<div class="work">
+<header class="top"><div><span>成品质量 / Chất lượng thành phẩm</span><strong id="topTitle">压铆工序 · Kiểm tra ép tán</strong></div><div class="topright"><span class="pill muted" id="connection">Đang kết nối</span><button class="secondary" id="mobileNav" onclick="document.querySelector('.sidebar').classList.toggle('mobile-open')">☰ Menu</button><button class="secondary" id="newRecord">＋ 新建 / Tạo mới</button></div></header>
+<main id="view"></main>
+</div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<dialog id="dialog"><div id="dialogBody"></div><button class="close" onclick="document.getElementById('dialog').close()" aria-label="Đóng">×</button></dialog>
+<script>/* APP */</script>
+</body></html>
