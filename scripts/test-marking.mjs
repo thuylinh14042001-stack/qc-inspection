@@ -1,0 +1,138 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';import {webcrypto} from 'node:crypto';
+globalThis.crypto??=webcrypto;
+const cat=JSON.parse(fs.readFileSync('src/catalog.json','utf8'));
+const checks=fs.readFileSync('src/checks.js','utf8')+'\n'+fs.readFileSync('src/marking.js','utf8');
+const {evaluateMarking,MARK_CHECKS,markingPart,markExpected,photoEntries,markCodeComparison,markCodeSuggestions}=new Function(checks+';return {evaluateMarking,MARK_CHECKS,markingPart,markExpected,photoEntries,markCodeComparison,markCodeSuggestions}')();
+assert.equal(cat.markingParts.length,85);assert.equal(cat.markingSheets.length,70);
+assert.equal(cat.markingParts.find(x=>x.pn==='314-04382').expected,'CJ314-04382');
+assert.deepEqual(cat.markingParts.find(x=>x.pn==='314-04382').dimensions,['100','6.5']);
+assert.deepEqual(cat.markingParts.find(x=>x.pn==='314-04385').dimensions,['106','103.5','68']);
+assert.equal(cat.markingParts.find(x=>x.pn==='314-04367').expected,'733-M2682');
+assert.equal(markCodeComparison('CJ314-04385','CJ314-04385').status,'pass');
+assert.equal(markCodeComparison('CJ314-04385','CJ314-04386').status,'ng');
+assert.equal(markCodeComparison('CJ314-04385','cj314-04385').status,'ng');
+assert.equal(markCodeComparison('CJ314-04385','').status,'pending');
+const diff=markCodeComparison('CJ314-04385','CJ314-0435');assert.equal(diff.pairs.filter(x=>!x.match).length,1);
+assert.ok(diff.pairs.some(x=>x.expected==='8'&&x.actual===''));
+assert.equal(markCodeSuggestions(cat,'','CJ314-04385').length,0);
+assert.ok(markCodeSuggestions(cat,'0438','CJ314-04385').includes('CJ314-04385'));
+assert.equal(markCodeSuggestions(cat,'CJ314-04386','CJ314-04385')[0],'CJ314-04386');
+const photo=(n)=>({id:'12345678-1234-1234-1234-'+String(n).padStart(12,'0'),hash:'hash'+n,created:'2026-12-31T03:00:00Z',type:'image/jpeg'});
+const good={process:'marking',basic:{project:'Eaton 1.5MW',order:'202612290118',pn:'314-04382',name:'铜件',customer:'Eaton',lot:'Lot-1',revision:'A/1',date:'2026-12-31',orderQty:'100',submittedQty:'60',sampleQty:'1',inspector:'Linh'},workPhoto:photo(1),orderConfirmed:true,drawingRef:'1.Eaton 1.5MW 刻字位置 / 04382 / A/1',drawingConfirmed:true,marking:{},lotChecks:{mheight:{fields:{actual:'5'},photos:{measure:photo(2)}},mlogo:{fields:{actual:'19'},photos:{measure:photo(3)}},mposition:{fields:{dimensions:{1:{actual:'103',nominal:'999'},2:{actual:'3.5'}}},photos:{'position-1':photo(4),'position-2':photo(5)}},mclarity:{fields:{checked:'60',ng:'0',condition:true},photos:{representative:photo(6)}},mcorrect:{fields:{checked:'60',ng:'0',actual:'CJ314-04382',defects:{ghost:'none',reverse:'none',missing:'none',wrong:'none'}},photos:{representative:photo(7)}},msurface:{fields:{checked:'60',ng:'0'}}}};
+assert.equal(evaluateMarking(good,cat).status,'REVIEW');
+const wrongGroup={...good,basic:{...good.basic,project:'Eaton 9395'}};assert.equal(markingPart(wrongGroup,cat),undefined);assert.ok(evaluateMarking(wrongGroup,cat).issues.some(i=>i.label.includes('P/N không thuộc hạng mục')));
+assert.equal(evaluateMarking(good,cat).checks[2].details[0].nominal,'100'); // cannot replace controlled standard
+for(const [key,val] of [['mheight','4.99'],['mlogo','19.01']]){let t=structuredClone(good);t.lotChecks[key].fields.actual=val;assert.equal(evaluateMarking(t,cat).status,'NG');}
+let t=structuredClone(good);t.lotChecks.mposition.fields.dimensions[1].actual='103.01';assert.equal(evaluateMarking(t,cat).status,'NG');
+t=structuredClone(good);t.lotChecks.mcorrect.fields.actual='CJ314-04383';let ev=evaluateMarking(t,cat);assert.equal(ev.status,'NG');assert.ok(ev.issues.some(i=>i.path==='lotChecks.mcorrect.fields.visual'));
+t=structuredClone(good);t.lotChecks.mclarity.fields.checked='59';ev=evaluateMarking(t,cat);assert.equal(ev.status,'HOLD');assert.ok(ev.issues.some(i=>i.path==='lotChecks.mclarity.fields.visual'));
+t=structuredClone(good);delete t.lotChecks.mposition.fields.dimensions[2].actual;assert.ok(evaluateMarking(t,cat).issues.some(i=>i.path==='lotChecks.mposition.fields.dimensions.2.actual'));
+t=structuredClone(good);t.basic.pn='UNMAPPED';ev=evaluateMarking(t,cat);assert.ok(ev.issues.some(i=>i.path==='marking.referencePhoto'));assert.ok(ev.issues.some(i=>i.path==='marking.expected'));
+t.marking.referencePhoto=photo(20);assert.ok(photoEntries(t).some(i=>i.path==='marking.referencePhoto'));
+assert.equal(cat.markingParts.filter(p=>p.project==='Eaton 9395').length,32);
+assert.equal(cat.markingSheets.filter(p=>p.project==='Eaton 9395').length,33);
+assert.deepEqual(cat.markingParts.find(p=>p.pn==='314-01420').images,['marking9395-3','marking9395-30']);
+assert.deepEqual(cat.markingParts.find(p=>p.pn==='314-00893').dimensions,['12.5','5']);
+assert.deepEqual(cat.markingParts.find(p=>p.pn==='314-01541').dimensions,['43','10']);
+t=structuredClone(good);t.basic.project='Eaton 9395';t.basic.pn='314-00872';t.lotChecks.mposition.fields.dimensions={1:{actual:'55'},2:{actual:'50'}};t.lotChecks.mcorrect.fields.actual='CJ314-00872';assert.equal(evaluateMarking(t,cat).status,'REVIEW');
+t.basic.pn='314-01420';ev=evaluateMarking(t,cat);assert.ok(ev.issues.some(i=>i.path==='lotChecks.mposition.fields.dimensions.1.nominal'));assert.equal(ev.checks[2].code,'pending');assert.ok(!ev.issues.some(i=>i.path==='marking.referencePhoto'));
+const simple=structuredClone(good);
+simple.lotChecks.mclarity={fields:{visual:'pass'}};
+simple.lotChecks.msurface={fields:{visual:'pass'}};
+simple.lotChecks.mcorrect={fields:{visual:'pass',actual:'CJ314-04382'},photos:{representative:photo(7)}};
+assert.equal(evaluateMarking(simple,cat).status,'REVIEW');
+for(const id of ['mclarity','msurface','mcorrect']){
+ const bad=structuredClone(simple);bad.lotChecks[id].fields.visual='ng';assert.equal(evaluateMarking(bad,cat).status,'NG');
+ const empty=structuredClone(simple);delete empty.lotChecks[id].fields.visual;assert.ok(evaluateMarking(empty,cat).issues.some(x=>x.path==='lotChecks.'+id+'.fields.visual'));
+}
+const wrongCode=structuredClone(simple);wrongCode.lotChecks.mcorrect.fields.actual='CJ314-04383';assert.equal(evaluateMarking(wrongCode,cat).status,'NG');
+const multi=structuredClone(good);multi.basic.sampleQty='2';
+ev=evaluateMarking(multi,cat);assert.equal(ev.status,'HOLD');
+for(const path of ['lotChecks.mheight.fields.measurements.2','lotChecks.mlogo.photos.measure-2','lotChecks.mposition.fields.samplePositions.2.1','lotChecks.mposition.photos.position-2-2']){
+ assert.ok(ev.issues.some(i=>i.path===path&&i.label.includes('Mẫu 2')),path);
+}
+multi.lotChecks.mheight.fields.measurements={2:'6.2'};multi.lotChecks.mheight.photos['measure-2']=photo(8);
+multi.lotChecks.mlogo.fields.measurements={2:'18.5'};multi.lotChecks.mlogo.photos['measure-2']=photo(9);
+multi.lotChecks.mposition.fields.samplePositions={2:{1:'101',2:'7'}};
+multi.lotChecks.mposition.photos['position-2-1']=photo(10);multi.lotChecks.mposition.photos['position-2-2']=photo(11);
+assert.equal(evaluateMarking(multi,cat).status,'REVIEW');
+assert.ok(photoEntries(multi).find(x=>x.path.endsWith('position-2-2')).label.includes('Mẫu 2'));
+t=structuredClone(multi);t.lotChecks.mposition.fields.samplePositions[2][2]='10';assert.equal(evaluateMarking(t,cat).status,'NG');
+t=structuredClone(multi);t.lotChecks.mheight.fields.measurements[2]='7.1';assert.equal(evaluateMarking(t,cat).status,'NG');
+t=structuredClone(multi);t.basic.sampleQty='61';assert.ok(evaluateMarking(t,cat).issues.some(i=>i.path==='basic.sampleQty'));
+const three=structuredClone(good);three.basic.pn='314-04385';three.lotChecks.mcorrect.fields.actual='CJ314-04385';
+three.lotChecks.mposition.fields.dimensions={1:{actual:'109'},2:{actual:'100.5'},3:{actual:'65'}};
+three.lotChecks.mposition.photos['position-3']=photo(12);
+let threeEv=evaluateMarking(three,cat);
+assert.equal(threeEv.status,'REVIEW');
+assert.deepEqual(threeEv.checks[2].details.map(x=>[x.nominal,x.low,x.high,x.key]),[['68',65,71,'3'],['103.5',100.5,106.5,'2'],['106',103,109,'1']]);
+assert.ok(photoEntries(three).find(x=>x.path.endsWith('position-3')).label.includes('Ảnh đo điểm 1'));
+t=structuredClone(three);t.lotChecks.mposition.fields.dimensions[3].actual='71.001';assert.equal(evaluateMarking(t,cat).checks[2].code,'ng');
+t=structuredClone(three);t.lotChecks.mposition.fields.dimensions[3].actual='71';assert.equal(evaluateMarking(t,cat).checks[2].code,'pass');
+const elem={addEventListener(){},classList:{toggle(){},remove(){}},innerHTML:'',textContent:''};
+const document={querySelector:()=>elem,querySelectorAll:()=>[],addEventListener(){},getElementById:()=>elem};
+const localStorage={getItem:()=>null,setItem(){}};
+const app=new Function('document','localStorage','cat','fetch','good','const INK_ASSETS='+fs.readFileSync('src/ink-assets.json','utf8')+';\n'+checks+'\n'+fs.readFileSync('src/marking-ui.js','utf8')+'\n'+fs.readFileSync('src/app.js','utf8')+'\nconst REPORT_TEMPLATE='+fs.readFileSync('src/report-template.json','utf8')+';\n'+fs.readFileSync('src/report.js','utf8')+'\nconst MARK_REPORT_TEMPLATE='+fs.readFileSync('src/marking-report-template.json','utf8')+';\n'+fs.readFileSync('src/marking-report.js','utf8')+'\ncatalog=cat;activeStage="marking";d=good;step=2;return {markingChecksView,markingDrawingView,makeReport,reportName,inspectorView,draftExportRecord,setDraft:v=>d=v};')(document,localStorage,cat,()=>new Promise(()=>{}),good);
+const html=app.markingChecksView();assert.doesNotMatch(html,/firstPiece|首件标识/);assert.match(html,/100 ± 3 mm/);assert.match(html,/6.5 ± 3 mm/);assert.match(html,/CJ314-04382/);assert.match(html,/data-path="lotChecks.mcorrect.fields.actual"/);assert.doesNotMatch(html,/data-path="lotChecks.mposition.fields.dimensions.1.nominal"/);
+assert.match(app.markingDrawingView(),/\/drawing\/marking-3/);assert.match(app.inspectorView(),/02 · 刻字/);assert.match(app.reportName(good),/刻字检验记录.xlsx/);
+const report=app.makeReport({...good,summary:evaluateMarking(good,cat)});fs.writeFileSync('/tmp/qc-marking-report-test.xlsx',Buffer.from(await report.arrayBuffer()));
+app.setDraft(multi);const multiHtml=app.markingChecksView();
+assert.match(multiHtml,/drawing\/marking-measure-guide/);
+assert.match(multiHtml,/data-mark-add-sample="1"/);
+assert.match(multiHtml,/data-path="lotChecks.mheight.fields.measurements.2"/);
+assert.match(multiHtml,/data-photo="lotChecks.mposition.photos.position-2-2"/);
+assert.match(multiHtml,/data-mark-reference="1"/);
+assert.match(multiHtml,/drawing\/marking-3/);
+assert.ok(multiHtml.indexOf('/drawing/marking-3')>multiHtml.indexOf('Tính chính xác nội dung khắc'));
+fs.writeFileSync('/tmp/qc-marking-report-multiple.xlsx',Buffer.from(await app.makeReport(multi).arrayBuffer()));
+const seven=structuredClone(multi);seven.basic.sampleQty='7';
+for(let n=3;n<=7;n++){seven.lotChecks.mheight.fields.measurements[n]='6.3';seven.lotChecks.mheight.photos['measure-'+n]=photo(10*n);seven.lotChecks.mlogo.fields.measurements[n]='18';seven.lotChecks.mlogo.photos['measure-'+n]=photo(10*n+1);seven.lotChecks.mposition.fields.samplePositions[n]={1:'100',2:'6.5'};seven.lotChecks.mposition.photos['position-'+n+'-1']=photo(10*n+2);seven.lotChecks.mposition.photos['position-'+n+'-2']=photo(10*n+3);}
+assert.equal(evaluateMarking(seven,cat).status,'REVIEW');
+fs.writeFileSync('/tmp/qc-marking-report-seven.xlsx',Buffer.from(await app.makeReport(seven).arrayBuffer()));
+app.setDraft(three);const threeHtml=app.markingChecksView();
+assert.ok(threeHtml.indexOf('68 ± 3 mm')<threeHtml.indexOf('103.5 ± 3 mm'));
+assert.ok(threeHtml.indexOf('103.5 ± 3 mm')<threeHtml.indexOf('106 ± 3 mm'));
+assert.match(threeHtml,/65 – 71 mm/);assert.match(threeHtml,/100.5 – 106.5 mm/);assert.match(threeHtml,/103 – 109 mm/);assert.match(threeHtml,/Số đo OK/);
+assert.match(threeHtml,/Mã trên bản vẽ/);assert.match(threeHtml,/Mã thực tế/);assert.match(threeHtml,/Trùng khớp hoàn toàn/);
+assert.match(threeHtml,/data-mark-code-option="CJ314-04385"/);
+t=structuredClone(three);t.lotChecks.mcorrect.fields.actual='CJ314-04386';app.setDraft(t);
+const wrongHtml=app.markingChecksView();assert.match(wrongHtml,/Không trùng khớp/);assert.match(wrongHtml,/mark-char diff/);assert.match(wrongHtml,/data-mark-code-option="CJ314-04386"/);
+t.lotChecks.mcorrect.fields.actual='';app.setDraft(t);const emptyHtml=app.markingChecksView();assert.match(emptyHtml,/Chờ nhập mã thực tế/);assert.doesNotMatch(emptyHtml,/data-mark-code-option=/);
+app.setDraft(simple);const simpleHtml=app.markingChecksView();
+for(const id of ['mclarity','msurface','mcorrect'])assert.ok(simpleHtml.includes('lotChecks.'+id+'.fields.visual'));
+assert.doesNotMatch(simpleHtml,/fields.checked|fields.ng|fields.condition|fields.defects|mclarity.photos|msurface.photos/);
+assert.match(simpleHtml,/mcorrect.photos.representative/);
+fs.writeFileSync('/tmp/qc-marking-simple.xlsx',Buffer.from(await app.makeReport({...simple,inspectorSignature:'Linh',reviewer:'Zhang Yong',reviewerSigned:true}).arrayBuffer()));
+assert.match(app.inspectorView(),/Xuất Excel khắc chữ/);
+const partialMark=structuredClone(simple);delete partialMark.lotChecks.mposition.fields.dimensions[2].actual;const draft=app.draftExportRecord(partialMark,cat);
+assert.equal(draft.summary.status,'HOLD');assert.match(app.reportName(draft),/刻字检验记录-草稿-DRAFT.xlsx$/);assert.equal(partialMark.draftExport,undefined);
+fs.writeFileSync('/tmp/qc-marking-draft.xlsx',Buffer.from(await app.makeReport(draft).arrayBuffer()));
+const worker=(await import('../dist/server/index.js')).default;
+const page=await worker.fetch(new Request('https://test/'),{});assert.ok((await page.text()).includes('data-view="marking"'));
+const drawing=await worker.fetch(new Request('https://test/drawing/marking-2'),{});assert.equal(drawing.status,200);assert.ok((await drawing.arrayBuffer()).byteLength>10000);
+for(let i=1;i<=33;i++){const image=await worker.fetch(new Request('https://test/drawing/marking9395-'+i),{});assert.equal(image.status,200);assert.equal(image.headers.get('Content-Type'),'image/webp');assert.ok((await image.arrayBuffer()).byteLength>1000);}
+const guide=await worker.fetch(new Request('https://test/drawing/marking-measure-guide'),{});assert.equal(guide.status,200);assert.equal((await guide.arrayBuffer()).byteLength,13354);
+const original=await worker.fetch(new Request('https://test/original/marking'),{});assert.equal(original.status,200);assert.ok((await original.arrayBuffer()).byteLength>1000000);
+let saved;const env={BUCKET:{head:async k=>{const n=Number(k.slice(-12));return {customMetadata:{hash:'hash'+n}};}},DB:{prepare:()=>({bind:(...params)=>({run:async()=>{saved=JSON.parse(params[7])}})})}};
+const res=await worker.fetch(new Request('https://test/api/records',{method:'POST',body:JSON.stringify(good),headers:{'Content-Type':'application/json'}}),env);assert.equal(res.status,200);assert.equal(saved.process,'marking');assert.equal(saved.summary.status,'REVIEW');
+const multiRes=await worker.fetch(new Request('https://test/api/records',{method:'POST',body:JSON.stringify(multi),headers:{'Content-Type':'application/json'}}),env);assert.equal(multiRes.status,200);assert.equal(saved.summary.status,'REVIEW');
+const incomplete=structuredClone(multi);delete incomplete.lotChecks.mposition.photos['position-2-2'];
+const incompleteRes=await worker.fetch(new Request('https://test/api/records',{method:'POST',body:JSON.stringify(incomplete),headers:{'Content-Type':'application/json'}}),env);assert.equal(incompleteRes.status,200);assert.equal((await incompleteRes.json()).status,'HOLD');
+incomplete.holdReason='Thiếu ảnh, giữ lô';const hold=await worker.fetch(new Request('https://test/api/records',{method:'POST',body:JSON.stringify(incomplete),headers:{'Content-Type':'application/json'}}),env);assert.equal(hold.status,200);assert.equal(saved.summary.status,'HOLD');assert.ok(saved.summary.issues.some(i=>i.path==='lotChecks.mposition.photos.position-2-2'&&i.sample===2));
+console.log('Stage 02 checks, 85 exact mappings/70 sheets, controlled dimensions, 100% counts, exact code and report tested.');
+
+assert.match(app.inspectorView(),/审核员 \/ Người kiểm duyệt/);assert.match(app.inspectorView(),/Zhang Yong/);
+
+// Export the two standard fields for the P/N shown in the requested report.
+// A different actual measurement must never replace its drawing nominal.
+const screenshot=structuredClone(good);screenshot.basic.pn='314-04364';
+screenshot.lotChecks.mposition.fields.dimensions={1:{actual:'434'},2:{actual:'64'}};
+screenshot.lotChecks.mcorrect.fields.actual='CJ314-04364';
+fs.writeFileSync('/tmp/qc-marking-04364.xlsx',Buffer.from(await app.makeReport(screenshot).arrayBuffer()));
+fs.writeFileSync('/tmp/qc-marking-three-points.xlsx',Buffer.from(await app.makeReport(three).arrayBuffer()));
+const missingStandard=structuredClone(good);missingStandard.basic.pn='UNMAPPED';missingStandard.lotChecks.mposition.fields.dimensions={1:{actual:'12'},2:{actual:'9'}};
+fs.writeFileSync('/tmp/qc-marking-no-standard.xlsx',Buffer.from(await app.makeReport(missingStandard).arrayBuffer()));
+const group9395=structuredClone(good);group9395.basic.project='Eaton 9395';group9395.basic.pn='314-00872';
+group9395.lotChecks.mposition.fields.dimensions={1:{actual:'55'},2:{actual:'50'}};
+group9395.lotChecks.mcorrect.fields.actual='CJ314-00872';
+fs.writeFileSync('/tmp/qc-marking-9395.xlsx',Buffer.from(await app.makeReport(group9395).arrayBuffer()));

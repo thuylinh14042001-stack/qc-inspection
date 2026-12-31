@@ -7,7 +7,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url),path=url.pathname;
   if(path==='/')return new Response(PAGE,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   if(path==='/api/catalog')return json(CATALOG);
-  if(path.startsWith('/original/')){const o=ORIGINALS[path.endsWith('/9395')?'Eaton 9395':path.endsWith('/R1')?'Eaton R1':path.endsWith('/force')?'force':''];if(!o)return new Response('Not found',{status:404});return new Response(Uint8Array.from(atob(o.b64),x=>x.charCodeAt(0)),{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(o.filename),'Cache-Control':'private, max-age=86400'}});}
+  if(path.startsWith('/original/')){const o=ORIGINALS[path.endsWith('/9395')?'Eaton 9395':path.endsWith('/R1')?'Eaton R1':path.endsWith('/force')?'force':path.endsWith('/marking')?'marking':path.endsWith('/marking-report')?'marking-report':''];if(!o)return new Response('Not found',{status:404});return new Response(Uint8Array.from(atob(o.b64),x=>x.charCodeAt(0)),{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(o.filename),'Cache-Control':'private, max-age=86400'}});}
 
   if(path.startsWith('/drawing/')){let img=IMAGES[path.slice(9)];if(!img)return new Response('Not found',{status:404});return new Response(Uint8Array.from(atob(img.b64),x=>x.charCodeAt(0)),{headers:{'Content-Type':img.mime,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'}});}
   if(path==='/api/photo'&&request.method==='POST'){
@@ -21,9 +21,9 @@ export default {async fetch(request,env){
   }
   if(path==='/api/records'&&request.method==='POST'){
    const d=await request.json();if(!d||typeof d!=='object'||!d.basic)return json({error:'Thiếu dữ liệu'},400);
-   const ev=evaluate(d,CATALOG);const required=['order','pn','inspector'].filter(k=>!textVal(d.basic[k]));
+   const ev=workflowEvaluate(d,CATALOG);const required=['order','pn','inspector'].filter(k=>!textVal(d.basic[k]));
    if(required.length)return json({error:'Thiếu: '+required.map(k=>BASIC_LABELS[k]).join('; '),issues:required.map(k=>({label:BASIC_LABELS[k],path:'basic.'+k,kind:'field',step:0,hint:'Bắt buộc để lưu và xuất Excel.'}))},400);
-   if(ev.status!=='REVIEW'&&!textVal(d.holdReason))return json({error:'Thiếu lý do NG/HOLD và hành động xử lý ở bước 4',issues:[{label:'异常处理与备注 / Lý do NG/HOLD và hành động xử lý',path:'holdReason',kind:'field',step:3,hint:'Ghi lý do để lưu và xuất hồ sơ bất thường.'}]},400);
+   if(ev.status==='NG'&&!textVal(d.holdReason))return json({error:'Thiếu lý do NG và hành động xử lý ở bước 4',issues:[{label:'异常处理与备注 / Lý do NG/HOLD và hành động xử lý',path:'holdReason',kind:'field',step:3,hint:'Ghi lý do để lưu và xuất hồ sơ bất thường.'}]},400);
    const photos=photoEntries(d);if(photos.length>600)return json({error:'Hồ sơ có '+photos.length+' ảnh (giới hạn 600). Cần chia theo phạm vi lấy mẫu.'},400);
    const hashes=new Map();
    for(const entry of photos){
@@ -33,11 +33,11 @@ export default {async fetch(request,env){
     hashes.set(p.hash,photoIssue(entry,d,'').label);
     const f=await env.BUCKET.head('photo/'+p.id);if(!f||f.customMetadata?.hash!==p.hash){const issue=photoIssue(entry,d,'Không tìm thấy ảnh gốc trên máy chủ. Chụp/lưu lại ảnh này.');return json({error:'Thiếu bằng chứng trên máy chủ: '+issue.label,issues:[issue]},400);}
    }
-   const id=uid(),date=new Date().toISOString(),payload={...d,summary:ev,id,createdAt:date,version:'QC-CLINCH-2.0'};
+   const id=uid(),date=new Date().toISOString(),payload={...d,inspectorSignature:['Linh','Mùi','Lương','Giáp','Xuyến'].includes(d.basic.inspector)&&d.inspectorSignature===d.basic.inspector?d.inspectorSignature:'',reviewerSigned:d.reviewerSigned===true&&d.reviewer==='Zhang Yong',summary:ev,id,createdAt:date,version:d.process==='marking'?'QC-MARKING-1.0':'QC-CLINCH-2.0'};
    await env.DB.prepare('INSERT INTO inspections (id,created_at,order_no,part_no,project,inspector,status,payload) VALUES (?,?,?,?,?,?,?,?)').bind(id,date,d.basic.order,normPN(d.basic.pn),d.basic.project||'',d.basic.inspector,ev.status,JSON.stringify(payload)).run();return json({id,status:ev.status,createdAt:date});
   }
   if(path==='/api/records'&&request.method==='GET'){
-   const out=await env.DB.prepare('SELECT id,created_at,order_no,part_no,project,inspector,status FROM inspections ORDER BY created_at DESC LIMIT 300').all();return json(out.results||[]);
+   const out=await env.DB.prepare("SELECT id,created_at,order_no,part_no,project,inspector,status,COALESCE(json_extract(payload, '$.process'), 'clinch') AS process FROM inspections ORDER BY created_at DESC LIMIT 300").all();return json(out.results||[]);
   }
   if(path.startsWith('/api/records/')&&request.method==='GET'){
    const id=path.slice(13);if(!goodId(id))return json({error:'Không tìm thấy'},404);let row=await env.DB.prepare('SELECT payload FROM inspections WHERE id=?').bind(id).first();return row?json(JSON.parse(row.payload)):json({error:'Không tìm thấy'},404);

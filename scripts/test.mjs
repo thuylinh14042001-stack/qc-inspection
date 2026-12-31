@@ -33,10 +33,15 @@ const pos={fields:{counts:{'CLS-M8-2':'2','BSO-M4-14ZI':'1'},position:'match',di
 assert.equal(result(find('position'),pos,ctx).code,'pass');
 assert.equal(result(find('position'),{...pos,fields:{...pos.fields,counts:{'CLS-M8-2':'1','BSO-M4-14ZI':'1'}}},ctx).code,'ng');
 assert.equal(result(find('position'),{...pos,fields:{...pos.fields,marking:'mismatch'}},ctx).code,'ng');
+for(const id of ['coating','structure','appearance']){
+ const c=find(id);assert.equal(result(c,{fields:{visual:'pass'}},ctx).code,'pass');
+ assert.equal(result(c,{fields:{visual:'ng'}},ctx).code,'ng');
+ const pending=result(c,{},ctx);assert.equal(pending.code,'pending');assert.deepEqual(pending.issues.map(x=>x.path),['fields.visual']);
+}
 assert.equal(result(find('coating'),{fields:{peel:'none',flake:'none',areas:{front:true,back:true,whole:true}},photos:{detail:fakePhoto}},ctx).code,'pass');
 assert.equal(result(find('coating'),{fields:{peel:'none',flake:'none',areas:{front:true,back:false,whole:true}},photos:{detail:fakePhoto}},ctx).code,'pending');
-const push=find('push'),torque=find('torque');
-const force=(a,b)=>({fields:{sample:'test1',isolated:'yes',actuals:{'CLS-M8-2':a,'BSO-M4-14ZI':b}},photos:{'test-CLS-M8-2':fakePhoto,'test-BSO-M4-14ZI':fakePhoto}});
+const push=find('push'),torque=find('torque');assert.equal(push.fields.length,0);assert.equal(torque.fields.length,0);
+const force=(a,b)=>({fields:{actuals:{'CLS-M8-2':a,'BSO-M4-14ZI':b}},photos:{'test-CLS-M8-2':fakePhoto,'test-BSO-M4-14ZI':fakePhoto}});
 assert.equal(result(push,force('1571','1781'),ctx).code,'pass');
 assert.equal(result(push,force('1570','1781'),ctx).code,'ng');
 assert.equal(result(push,force('1571','1779'),ctx).code,'ng');
@@ -47,6 +52,8 @@ assert.equal(result(push,{applicable:'no',basis:'Control Plan CP1'},ctx).code,'r
 const b={order:'MO123',pn:'314-00872',project:'Eaton 9395',lot:'001',revision:'A1',date:'2026-12-30',inspector:'Linh',sampleQty:'1',submittedQty:'10'};
 const no={basic:b,workPhoto:fakePhoto,orderConfirmed:true,drawingRef:'A1',drawingConfirmed:true,samples:{1:{sampleTag:'S1',noClinch:{result:'none',front:fakePhoto,back:fakePhoto}}}};
 assert.equal(evaluate(no,cat).status,'REVIEW');
+assert.equal(evaluate({...no,samples:{1:{noClinch:no.samples[1].noClinch}}},cat).status,'REVIEW');
+assert.ok(!evaluate({...no,basic:{...b,sampleQty:'2'},samples:{1:no.samples[1],2:no.samples[1]}},cat).issues.some(i=>i.path.includes('sampleTag')));
 assert.equal(evaluate({...no,orderConfirmed:false},cat).status,'HOLD');
 assert.equal(evaluate({...no,samples:{1:{noClinch:{result:'found'}}}},cat).status,'NG');
 const worker=(await import('../dist/server/index.js')).default;
@@ -59,14 +66,16 @@ console.log('65 BOM mappings, 28 force rows, strict comparisons, variable measur
 const missingFixture={basic:{...b,pn:'314-01541',sampleQty:'3'},samples:{2:{height:{fields:{values:{1:'0.015',2:''}},photos:{'measure-1':fakePhoto}}}}};
 const m=evaluate(missingFixture,cat);
 assert.equal(m.status,'HOLD');
-for(const path of ['samples.2.height.fields.values.2','samples.2.height.photos.measure-2','samples.2.material.fields.codes.BSO-M4-14ZI','samples.2.position.fields.counts.CLS-M8-2','samples.2.coating.fields.areas.back','samples.2.structure.fields.areas.whole','samples.2.thread.photos.nogoPhoto','lotChecks.push.fields.actuals.CLS-M8-2','lotChecks.torque.photos.test-BSO-M4-14ZI'])assert.ok(m.issues.some(i=>i.path===path),path);
+for(const path of ['samples.2.height.fields.values.2','samples.2.height.photos.measure-2','samples.2.material.fields.codes.BSO-M4-14ZI','samples.2.position.fields.counts.CLS-M8-2','samples.2.coating.fields.visual','samples.2.structure.fields.visual','samples.2.thread.photos.nogoPhoto','lotChecks.push.fields.actuals.CLS-M8-2','lotChecks.torque.photos.test-BSO-M4-14ZI'])assert.ok(m.issues.some(i=>i.path===path),path);
 assert.ok(m.issues.length>25);
 assert.equal(m.issues.find(i=>i.path==='samples.2.height.photos.measure-2').sample,2);
 assert.ok(evaluate({...no,samples:{1:{sampleTag:'S1',noClinch:{result:'none',front:fakePhoto}}}},cat).issues.some(i=>i.path==='samples.1.noClinch.back'));
 const blocked=await worker.fetch(new Request('https://test/api/records',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...missingFixture,basic:{...missingFixture.basic,order:'',inspector:''}})}),{});
 assert.equal(blocked.status,400);assert.deepEqual((await blocked.json()).issues.map(i=>i.path),['basic.order','basic.inspector']);
-const hold=await worker.fetch(new Request('https://test/api/records',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(missingFixture)}),{});
-assert.equal(hold.status,400);assert.equal((await hold.json()).issues[0].path,'holdReason');
+const hold=await worker.fetch(new Request('https://test/api/records',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(missingFixture)}),{BUCKET:{head:async()=>({customMetadata:{hash:fakePhoto.hash}})},DB:{prepare:()=>({bind:()=>({run:async()=>{}})})}});
+assert.equal(hold.status,200);assert.equal((await hold.json()).status,'HOLD');
+const ngMissingReason=await worker.fetch(new Request('https://test/api/records',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...no,samples:{1:{noClinch:{result:'found'}}}})}),{});
+assert.equal(ngMissingReason.status,400);assert.equal((await ngMissingReason.json()).issues[0].path,'holdReason');
 const dup=await worker.fetch(new Request('https://test/api/records',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(no)}),{BUCKET:{head:async()=>({customMetadata:{hash:fakePhoto.hash}})}});
 assert.equal(dup.status,400);assert.equal((await dup.json()).issues[0].path,'samples.1.noClinch.front');
 console.log('Precise field/photo paths, full issue list, export-blocker errors and duplicate-image location verified.');
